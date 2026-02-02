@@ -1,0 +1,472 @@
+// 建筑工程质量管理系统 - 数据库模型
+// Prisma Schema for Construction Quality Management System
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============ 用户与项目 ============
+
+// 用户表
+model User {
+  id          String   @id @default(cuid())
+  phone       String   @unique
+  name        String
+  role        Role     @default(WORKER)
+  avatar      String?
+  projectId   String?
+  project     Project? @relation(fields: [projectId], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // 关联
+  auditLogs           AuditLog[]
+  assignedIssues      QualityIssue[]    @relation("AssignedTo")
+  createdIssues       QualityIssue[]    @relation("CreatedBy")
+  createdRiskSources  RiskSource[]      @relation("RiskSourceCreatedBy")
+  createdStopPoints   StopPoint[]       @relation("StopPointCreatedBy")
+  createdPreAcceptance PreAcceptance[]  @relation("PreAcceptanceCreatedBy")
+  createdCostRecords   CostRecord[]     @relation("CostRecordCreatedBy")
+  createdDocuments     Document[]       @relation("DocumentCreatedBy")
+  createdMaterialEntries MaterialEntry[] @relation("MaterialEntryCreatedBy")
+  createdMaterialUsages  MaterialUsage[] @relation("MaterialUsageCreatedBy")
+  
+  @@index([projectId])
+}
+
+enum Role {
+  ADMIN       // 管理员
+  MANAGER     // 项目经理
+  ENGINEER    // 工程师
+  WORKER      // 施工人员
+}
+
+// 项目表
+model Project {
+  id            String        @id @default(cuid())
+  name          String
+  code          String        @unique
+  location      String
+  description   String?
+  startDate     DateTime
+  endDate       DateTime?
+  status        ProjectStatus @default(ACTIVE)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  // 关联
+  users           User[]
+  riskSources     RiskSource[]
+  stopPoints      StopPoint[]
+  qualityIssues   QualityIssue[]
+  preAcceptances  PreAcceptance[]
+  costRecords     CostRecord[]
+  documents       Document[]
+  satisfactionSurveys SatisfactionSurvey[]
+  concreteTests   ConcreteTest[]
+  monthlyReports      MonthlyReport[]
+  materialEntries     MaterialEntry[]
+  materialInventories MaterialInventory[]
+  materialUsages      MaterialUsage[]
+
+  @@index([status])
+}
+
+enum ProjectStatus {
+  ACTIVE      // 进行中
+  COMPLETED   // 已完成
+  SUSPENDED   // 暂停
+}
+
+// ============ 操作日志 ============
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  action    String   // CREATE, UPDATE, DELETE, VIEW
+  entity    String   // 实体名称
+  entityId  String   // 实体ID
+  changes   String?  // 变更内容（加密JSON）
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([entity, entityId])
+}
+
+// ============ 质量管理核心模块 ============
+
+// 风险源管理
+model RiskSource {
+  id          String           @id @default(cuid())
+  projectId   String
+  project     Project          @relation(fields: [projectId], references: [id])
+  type        RiskSourceType
+  title       String
+  content     String           @db.Text
+  status      RiskStatus       @default(PENDING)
+  severity    SeverityLevel    @default(MEDIUM)
+  checkDate   DateTime?
+  attachments String[]         // 附件URL列表
+  createdById String
+  createdBy   User             @relation("RiskSourceCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([projectId, type])
+  @@index([status])
+}
+
+enum RiskSourceType {
+  MONTHLY_LIST        // 月度风险源清单
+  SELF_CHECK          // 项目自查自纠报告
+  DIVISION_REEVALUATION  // 事业部质量风险源再评价
+  DIVISION_DIAGNOSIS  // 事业部质量管理诊断报告
+}
+
+enum RiskStatus {
+  PENDING     // 待处理
+  PROCESSING  // 处理中
+  RESOLVED    // 已解决
+  CLOSED      // 已关闭
+}
+
+enum SeverityLevel {
+  LOW         // 低
+  MEDIUM      // 中
+  HIGH        // 高
+  CRITICAL    // 严重
+}
+
+// 一二级停止点
+model StopPoint {
+  id            String          @id @default(cuid())
+  projectId     String
+  project       Project         @relation(fields: [projectId], references: [id])
+  type          StopPointType
+  level         Int             // 1 或 2 级
+  name          String
+  description   String?         @db.Text
+  plannedDate   DateTime
+  actualDate    DateTime?
+  status        StopPointStatus @default(PLANNED)
+  checkItems    Json?           // 检查项列表
+  checkResult   String?         @db.Text
+  attachments   String[]
+  createdById   String
+  createdBy     User            @relation("StopPointCreatedBy", fields: [createdById], references: [id])
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([projectId, level])
+  @@index([status])
+}
+
+enum StopPointType {
+  PLAN    // 检查验收计划
+  RECORD  // 检查记录
+}
+
+enum StopPointStatus {
+  PLANNED     // 已计划
+  IN_PROGRESS // 进行中
+  PASSED      // 验收通过
+  FAILED      // 验收不通过
+}
+
+// 质量问题
+model QualityIssue {
+  id            String         @id @default(cuid())
+  projectId     String
+  project       Project        @relation(fields: [projectId], references: [id])
+  type          IssueType
+  title         String
+  description   String         @db.Text
+  location      String?        // 位置
+  images        String[]       // 问题照片
+  status        IssueStatus    @default(OPEN)
+  severity      SeverityLevel  @default(MEDIUM)
+  dueDate       DateTime?
+  assigneeId    String?
+  assignee      User?          @relation("AssignedTo", fields: [assigneeId], references: [id])
+  createdById   String
+  createdBy     User           @relation("CreatedBy", fields: [createdById], references: [id])
+  resolvedAt    DateTime?
+  resolution    String?        @db.Text
+  rectificationImages String[] // 整改后照片
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([projectId, status])
+  @@index([assigneeId])
+  @@index([type])
+}
+
+enum IssueType {
+  INSPECTION      // 项目质量巡检
+  LEAKAGE_CRACK   // 渗漏裂排查
+}
+
+enum IssueStatus {
+  OPEN        // 待处理
+  ASSIGNED    // 已分配
+  RECTIFYING  // 整改中
+  REVIEWING   // 待复核
+  RESOLVED    // 已解决
+  CLOSED      // 已关闭
+}
+
+// 预验收
+model PreAcceptance {
+  id            String              @id @default(cuid())
+  projectId     String
+  project       Project             @relation(fields: [projectId], references: [id])
+  type          PreAcceptanceType
+  name          String
+  description   String?             @db.Text
+  plannedDate   DateTime
+  actualDate    DateTime?
+  status        AcceptanceStatus    @default(PENDING)
+  result        String?             @db.Text
+  issues        String?             @db.Text
+  attachments   String[]
+  createdById   String
+  createdBy     User                @relation("PreAcceptanceCreatedBy", fields: [createdById], references: [id])
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  @@index([projectId, type])
+  @@index([status])
+}
+
+enum PreAcceptanceType {
+  DIVISION      // 分部验收
+  UNIT          // 单位验收
+  COMPLETION    // 竣工验收
+}
+
+enum AcceptanceStatus {
+  PENDING       // 待验收
+  IN_PROGRESS   // 验收中
+  PASSED        // 通过
+  CONDITIONAL   // 有条件通过
+  FAILED        // 未通过
+}
+
+// ============ 成本管理模块 ============
+
+model CostRecord {
+  id            String       @id @default(cuid())
+  projectId     String
+  project       Project      @relation(fields: [projectId], references: [id])
+  type          CostType
+  category      String       // 成本分类
+  description   String       @db.Text
+  amount        Float        // 金额
+  currency      String       @default("CNY")
+  occurredAt    DateTime
+  attachments   String[]
+  createdById   String
+  createdBy     User         @relation("CostRecordCreatedBy", fields: [createdById], references: [id])
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([projectId, type])
+  @@index([occurredAt])
+}
+
+enum CostType {
+  LOSS          // 质量成本损失
+  PREVENTION    // 预防成本
+  APPRAISAL     // 鉴定成本
+  INTERNAL_FAILURE  // 内部故障成本
+  EXTERNAL_FAILURE  // 外部故障成本
+}
+
+// ============ 辅助功能模块 ============
+
+// 满意度调查
+model SatisfactionSurvey {
+  id            String   @id @default(cuid())
+  projectId     String
+  project       Project  @relation(fields: [projectId], references: [id])
+  respondentName String?
+  respondentType String?  // 业主/监理/分包等
+  overallScore  Int      // 1-10
+  qualityScore  Int?
+  serviceScore  Int?
+  comments      String?  @db.Text
+  createdAt     DateTime @default(now())
+
+  @@index([projectId])
+}
+
+// 混凝土检测
+model ConcreteTest {
+  id            String   @id @default(cuid())
+  projectId     String
+  project       Project  @relation(fields: [projectId], references: [id])
+  location      String
+  testDate      DateTime
+  reboundValue  Float    // 回弹值
+  strength      Float?   // 推定强度
+  designStrength String?  // 设计强度等级
+  result        String?  // 检测结果
+  attachments   String[]
+  createdAt     DateTime @default(now())
+
+  @@index([projectId, testDate])
+}
+
+// 文档管理
+model Document {
+  id            String       @id @default(cuid())
+  projectId     String
+  project       Project      @relation(fields: [projectId], references: [id])
+  type          DocumentType
+  title         String
+  description   String?
+  fileUrl       String
+  fileName      String
+  fileSize      Int?
+  version       Int          @default(1)
+  createdById   String
+  createdBy     User         @relation("DocumentCreatedBy", fields: [createdById], references: [id])
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([projectId, type])
+}
+
+enum DocumentType {
+  DRAWING           // 图纸
+  CHANGE_NOTICE     // 变更通知
+  TECH_DISCLOSURE   // 技术交底
+  QUALITY_TALK      // 一把手讲质量
+  OTHER             // 其他
+}
+
+// 月度质量报告
+model MonthlyReport {
+  id            String   @id @default(cuid())
+  projectId     String
+  project       Project  @relation(fields: [projectId], references: [id])
+  month         DateTime // 报告月份
+  title         String
+  content       String   @db.Text
+  attachments   String[]
+  status        ReportStatus @default(DRAFT)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([projectId, month])
+}
+
+enum ReportStatus {
+  DRAFT       // 草稿
+  SUBMITTED   // 已提交
+  APPROVED    // 已审批
+}
+
+// ============ 验证码存储 ============
+
+model VerificationCode {
+  id        String   @id @default(cuid())
+  phone     String
+  code      String
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([phone, code])
+}
+
+// ============ 材料管理模块 ============
+
+// 供应商
+model Supplier {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  contact   String?
+  phone     String?
+  address   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  entries     MaterialEntry[]
+  inventories MaterialInventory[]
+}
+
+// 物料基础信息
+model Material {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  unit      String   // 单位 (e.g., 吨, 立方, 捆)
+  spec      String?  // 规格型号
+  category  String?  // 分类
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  entries     MaterialEntry[]
+  usages      MaterialUsage[]
+  inventories MaterialInventory[]
+}
+
+// 进场验收记录 (入库)
+model MaterialEntry {
+  id          String   @id @default(cuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id])
+  materialId  String
+  material    Material @relation(fields: [materialId], references: [id])
+  supplierId  String
+  supplier    Supplier @relation(fields: [supplierId], references: [id])
+  quantity    Float
+  entryDate   DateTime @default(now())
+  billNumber  String?  // 送货单号
+  attachments String[] // 现场拍照
+  createdById String
+  createdBy   User     @relation("MaterialEntryCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+
+  @@index([projectId, materialId])
+}
+
+// 库存台账 (按项目+物料+供应商维度)
+model MaterialInventory {
+  id         String   @id @default(cuid())
+  projectId  String
+  project    Project  @relation(fields: [projectId], references: [id])
+  materialId String
+  material   Material @relation(fields: [materialId], references: [id])
+  supplierId String
+  supplier   Supplier @relation(fields: [supplierId], references: [id])
+  balance    Float    @default(0)
+  updatedAt  DateTime @updatedAt
+
+  @@unique([projectId, materialId, supplierId])
+}
+
+// 物料领用记录 (用量/出库)
+model MaterialUsage {
+  id         String   @id @default(cuid())
+  projectId  String
+  project    Project  @relation(fields: [projectId], references: [id])
+  materialId String
+  material   Material @relation(fields: [materialId], references: [id])
+  quantity   Float
+  usageDate  DateTime @default(now())
+  location   String?  // 使用部位
+  createdById String
+  createdBy   User     @relation("MaterialUsageCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+
+  @@index([projectId, materialId])
+}
